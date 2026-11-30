@@ -9,6 +9,7 @@ const props = withDefaults(
     maxWidth?: string;
     showClose?: boolean;
     closeOnClickOverlay?: boolean;
+    beforeClose?: () => void;
   }>(),
   {
     title: '',
@@ -24,6 +25,10 @@ const emit = defineEmits<{
 }>();
 
 function close() {
+  if (props.beforeClose) {
+    props.beforeClose();
+    return;
+  }
   emit('update:modelValue', false);
   emit('close');
 }

@@ -53,7 +53,11 @@ apiClient.interceptors.response.use(
   (response) => response.data,
   (error) => {
     const errorMsg = error.response?.data?.msg || error.message || '网络请求错误';
-    return Promise.reject(new Error(errorMsg));
+    const wrappedError: any = new Error(errorMsg);
+    wrappedError.status = error.response?.status;
+    wrappedError.headers = error.response?.headers;
+    wrappedError.data = error.response?.data;
+    return Promise.reject(wrappedError);
   }
 );
 
@@ -61,8 +65,8 @@ export async function get<T = any>(url: string, params?: any): Promise<T> {
   return apiClient.get(url, { params });
 }
 
-export async function post<T = any>(url: string, data?: any): Promise<T> {
-  return apiClient.post(url, data);
+export async function post<T = any>(url: string, data?: any, config?: any): Promise<T> {
+  return apiClient.post(url, data, config);
 }
 
 export async function del<T = any>(url: string, data?: any): Promise<T> {

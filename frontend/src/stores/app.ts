@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import { get, post, setAuthToken, getAuthToken } from '../api/client';
 import { toast } from '../utils/toast';
 import { confirmModal } from '../utils/confirm';
+import { readPendingPurchase } from '../utils/shopPurchase';
 import { useTunnelsStore } from './tunnels';
 
 export type ThemeMode = 'auto' | 'light' | 'dark';
@@ -261,6 +262,11 @@ export const useAppStore = defineStore('app', () => {
     if (!valid) {
       isLoggedIn.value = false;
       showLoginDialog.value = true;
+    } else {
+      const pending = readPendingPurchase();
+      if (pending && pending.order.uid === userInfo.value.uid) {
+        currentTab.value = 'shop';
+      }
     }
   }
 
