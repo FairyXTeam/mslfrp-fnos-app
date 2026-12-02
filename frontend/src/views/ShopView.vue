@@ -755,7 +755,7 @@ async function onStandaloneCredited() {
       title="确认购买与兑换"
       maxWidth="max-w-md"
       :showClose="!paying"
-      :closeOnClickOverlay="!paying"
+      :closeOnClickOverlay="false"
     >
       <form
         v-if="selectedGood"

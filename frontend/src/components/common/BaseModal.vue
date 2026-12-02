@@ -10,12 +10,14 @@ const props = withDefaults(
     showClose?: boolean;
     closeOnClickOverlay?: boolean;
     beforeClose?: () => void;
+    bodyClass?: string;
   }>(),
   {
     title: '',
     maxWidth: 'max-w-lg',
     showClose: true,
-    closeOnClickOverlay: true
+    closeOnClickOverlay: false,
+    bodyClass: 'p-5 overflow-y-auto max-h-[calc(88vh-80px)]'
   }
 );
 
@@ -106,7 +108,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Body -->
-          <div class="p-5 overflow-y-auto max-h-[calc(88vh-80px)]">
+          <div :class="bodyClass">
             <slot />
           </div>
 

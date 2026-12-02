@@ -11,6 +11,7 @@ export interface FrpNode {
   status: number;
   bandwidth: number;
   need_real_name: number;
+  is_non_mainland: number;
   allow_user_group: number;
   udp_support: number;
   http_support: number;
@@ -113,6 +114,7 @@ export const useTunnelsStore = defineStore('tunnels', () => {
           status: item.status,
           bandwidth: item.bandwidth || 0,
           need_real_name: item.need_real_name || 0,
+          is_non_mainland: item.is_non_mainland ?? 0,
           allow_user_group: item.allow_user_group || 0,
           udp_support: item.udp_support || 0,
           http_support: item.http_support || 0,

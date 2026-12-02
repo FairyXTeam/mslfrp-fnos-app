@@ -273,7 +273,7 @@ onUnmounted(() => {
     title="登录 MSL 账户"
     maxWidth="max-w-[420px]"
     :showClose="appStore.isLoggedIn"
-    :closeOnClickOverlay="appStore.isLoggedIn"
+    :closeOnClickOverlay="false"
   >
     <div class="flex flex-col items-center p-6 select-none">
       <!-- 3-Way Tab Switcher (fnOS Native pill tabs) -->
