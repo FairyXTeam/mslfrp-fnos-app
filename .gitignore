@@ -14,6 +14,10 @@ app.tgz
 # OS
 .DS_Store
 *.pem
+*.key
+*.crt
 *.log
+fnpack
+RELEASE_NOTES.md
 .idea/
 .vscode/
