@@ -159,8 +159,8 @@ function ansiToHtml(text: string): string {
 
   // Terminal keyword highlights
   escaped = escaped
-    .replace(/(隧道已成功启动！)/g, '<span style="color: #34d399; font-weight: 700;">$1</span>')
-    .replace(/(远程连接地址：\S+)/g, '<span style="color: #38bdf8; font-weight: 700;">$1</span>')
+    .replace(/(隧道已成功启动！|启动隧道成功|登录服务端成功)/g, '<span style="color: #34d399; font-weight: 700;">$1</span>')
+    .replace(/((?:远程连接地址|备用连接地址)[:：]\s*\S+)/g, '<span style="color: #38bdf8; font-weight: 700;">$1</span>')
     .replace(/(=== Tunnel \d+ Starting ===)/g, '<span style="color: #60a5fa; font-weight: 700;">$1</span>')
     .replace(/(=== Tunnel \d+ Stopped ===)/g, '<span style="color: #f87171; font-weight: 700;">$1</span>');
 

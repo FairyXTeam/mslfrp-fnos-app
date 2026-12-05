@@ -307,8 +307,14 @@ class FrpcManager {
 
         // Keep runtime error watcher on process: if proxy fails at any point, terminate zombie
         const onRuntimeError = (chunk) => {
-          const text = chunk.toString();
-          if (text.includes('start error:') || text.includes('already exists')) {
+          const text = chunk.toString().replace(/\u001b\[[0-9;]*m/g, '');
+          if (
+            text.includes('start error:') ||
+            text.includes('启动失败:') ||
+            text.includes('启动失败：') ||
+            text.includes('already exists') ||
+            text.includes('已存在')
+          ) {
             console.error(`[frpcManager] Proxy error detected in tunnel ${numericId}: ${text.trim()}`);
             procRecord.hasError = true;
             try { proc.kill('SIGKILL'); } catch {}
@@ -321,35 +327,48 @@ class FrpcManager {
       };
 
       const onData = (chunk) => {
-        const text = chunk.toString();
+        const text = chunk.toString().replace(/\u001b\[[0-9;]*m/g, '');
         startupBuffer += text;
 
-        // Check for specific known frpc failure patterns
-        if (startupBuffer.includes('already exists')) {
+        // Check for specific known frpc failure patterns (supports both EN and localized ZH output)
+        if (startupBuffer.includes('already exists') || startupBuffer.includes('已存在')) {
           return fail('代理名称已被占用 (proxy already exists)，该隧道可能已在其他设备或云端在线运行');
         }
-        if (startupBuffer.includes('port already used')) {
+        if (startupBuffer.includes('port already used') || startupBuffer.includes('端口已被占用')) {
           return fail('远端映射端口已被占用 (port already used)，请更换端口或稍后重试');
         }
-        if (startupBuffer.includes('start error:')) {
-          const match = startupBuffer.match(/start error:\s*([^\n\r]+)/);
-          const detail = match ? match[1].trim() : '代理启动错误';
-          return fail(`代理启动失败: ${detail}`);
-        }
-        if (startupBuffer.includes('login to server failed:')) {
-          const match = startupBuffer.match(/login to server failed:\s*([^\n\r]+)/);
-          const detail = match ? match[1].trim() : '无法连接至穿透服务器';
-          return fail(`节点登录失败: ${detail}`);
-        }
-        if (startupBuffer.includes('connect to server error:')) {
-          return fail('无法连接至穿透节点服务器，请检查节点状态或网络');
-        }
-        if (startupBuffer.includes('authorization failed')) {
+        if (
+          startupBuffer.includes('authorization failed') ||
+          startupBuffer.includes("token in login doesn't match") ||
+          startupBuffer.includes('鉴权失败') ||
+          startupBuffer.includes('授权失败')
+        ) {
           return fail('穿透节点授权失败 (Token 或密钥无效)');
         }
+        const startErrMatch = startupBuffer.match(/(?:start error|启动失败|启动访问端失败)[:：]\s*([^\n\r]+)/);
+        if (startErrMatch) {
+          const detail = startErrMatch[1] ? startErrMatch[1].trim() : '代理启动错误';
+          return fail(`代理启动失败: ${detail}`);
+        }
+        const loginErrMatch = startupBuffer.match(/(?:login to (?:the )?server failed|登录服务端失败)[:：]\s*([^\n\r]+)/);
+        if (loginErrMatch) {
+          const detail = loginErrMatch[1] ? loginErrMatch[1].trim() : '无法连接至穿透服务器';
+          return fail(`节点登录失败: ${detail}`);
+        }
+        if (
+          startupBuffer.includes('connect to server error:') ||
+          startupBuffer.includes('连接服务端失败:') ||
+          startupBuffer.includes('连接服务端失败：')
+        ) {
+          return fail('无法连接至穿透节点服务器，请检查节点状态或网络');
+        }
 
-        // Check for success pattern
-        if (startupBuffer.includes('start proxy success') || startupBuffer.includes('隧道已成功启动')) {
+        // Check for success pattern (EN & localized ZH)
+        if (
+          startupBuffer.includes('start proxy success') ||
+          startupBuffer.includes('启动隧道成功') ||
+          startupBuffer.includes('隧道已成功启动')
+        ) {
           return succeed();
         }
       };
