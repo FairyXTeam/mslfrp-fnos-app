@@ -20,7 +20,7 @@ SOCKET_FILE="${TRIM_APPDEST}/app.sock"
 case "$1" in
     start)
         echo "Starting mslfrp backend service..."
-        mkdir -p "${TRIM_PKGVAR}/logs" "${TRIM_PKGVAR}/run" "${TRIM_APPDEST}/bin" "/tmp/mslfrp"
+        mkdir -p "${TRIM_PKGVAR}/logs" "${TRIM_PKGVAR}/run" "${TRIM_PKGVAR}/data" "${TRIM_APPDEST}/bin" "/tmp/mslfrp"
         
         # Check if already running
         if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
@@ -43,6 +43,8 @@ case "$1" in
         export TRIM_APPDEST="$TRIM_APPDEST"
         export TRIM_PKGVAR="$TRIM_PKGVAR"
         export GATEWAY_PREFIX="/app/mslfrp"
+        export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-${TRIM_PKGVAR}/data}"
+        export HOME="${HOME:-${TRIM_PKGVAR}/data}"
 
         SERVER_JS="${TRIM_APPDEST}/server/index.js"
         if [ ! -f "$SERVER_JS" ] && [ -f "${TRIM_APPDEST}/app/server/index.js" ]; then

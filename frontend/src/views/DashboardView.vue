@@ -28,7 +28,7 @@ import {
 } from '@heroicons/vue/24/outline';
 
 declare const __APP_VERSION__: string;
-const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.2';
 
 const appStore = useAppStore();
 const tunnelsStore = useTunnelsStore();

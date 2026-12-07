@@ -1,8 +1,8 @@
 appname=mslfrp
-version=1.2.1
+version=1.2.2
 display_name=MSLFrp 内网映射
 desc=MSLFrp 内网映射是由「<a href="https://user.mslmc.net" target="_blank">FairyXTeam</a>」(MSL & MSLX 核心开发者) 与「<a href="https://aff-xicheny.mslmc.net/" target="_blank">广州兮辰云科技有限公司</a>」联合运营的内网映射服务。提供免费的基础映射节点服务，即开即用；同时提供付费节点等增值服务。(本应用为第三方应用,相关增值内容与飞牛无关)。<br><br>注意: 我们的主要服务为MC游戏穿透, <b>严禁穿透违法违规内容和大流量服务</b>。使用中国大陆节点前需要完成实名认证哦。
-changelog=1. 对齐用户中心创建隧道功能，支持 HTTP/HTTPS 多域名绑定、DNS 解析提示及 HTTPS AutoTLS 开关。 2. 修复移动端创建隧道弹窗 UI 重叠问题。 3. 新增启动自动登录验证加载状态。 4. 修复重新下载 frpc 核心无效并新增自动更新、版本记录（旧配置默认 v0.69）、失败自动回退与自启动隧道恢复保护。
+changelog=1. 修复飞牛后台服务缺少 XDG_CONFIG_HOME / HOME 环境变量导致 HTTPS AutoTLS 隧道启动失败的问题（缓存目录统一持久化至应用数据目录）。 2. 优化隧道启动失败时的 frpc 进程回收与日志句柄释放，等待进程确认退出后再返回失败结果。
 source=thirdparty
 platform=all
 install_dep_apps=nodejs_v22

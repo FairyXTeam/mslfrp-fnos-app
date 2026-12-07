@@ -224,7 +224,7 @@ class FrpcManager {
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || 'GET',
         headers: {
-          'User-Agent': 'MSL-FRP-fnOS/1.2.1',
+          'User-Agent': 'MSL-FRP-fnOS/1.2.2',
           ...(options.headers || {})
         }
       };
@@ -302,7 +302,7 @@ class FrpcManager {
       };
 
       const req = transport.get(parsedUrl, {
-        headers: { 'User-Agent': 'MSL-FRP-fnOS/1.2.1' }
+        headers: { 'User-Agent': 'MSL-FRP-fnOS/1.2.2' }
       }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
@@ -1020,9 +1020,18 @@ class FrpcManager {
 
     const logStream = fs.createWriteStream(logFile, { flags: 'a' });
 
-    // 4. Spawn detached child frpc process
+    // 4. Spawn detached child frpc process (ensure XDG_CONFIG_HOME / HOME for AutoTLS cert cache)
+    const dataDir = path.join(pkgVar, 'data');
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    const frpcEnv = {
+      ...process.env,
+      XDG_CONFIG_HOME: dataDir,
+      HOME: process.env.HOME || dataDir
+    };
+
     const proc = spawn(frpcBin, ['-c', configFile], {
       detached: true,
+      env: frpcEnv,
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -1063,7 +1072,15 @@ class FrpcManager {
         proc.stderr.removeListener('data', onData);
       };
 
-      const fail = (errMsg) => {
+      const closeLogStream = () => {
+        try {
+          proc.stdout.unpipe(logStream);
+          proc.stderr.unpipe(logStream);
+          logStream.end();
+        } catch {}
+      };
+
+      const fail = async (errMsg) => {
         if (isSettled) return;
         isSettled = true;
         cleanupListeners();
@@ -1071,20 +1088,39 @@ class FrpcManager {
         procRecord.hasError = true;
         procRecord.lastError = errMsg;
 
-        // Force kill failed frpc so it doesn't linger as a zombie process
-        try {
-          proc.kill('SIGTERM');
+        // Force kill failed frpc and wait briefly for exit so TCP/proxy session closes cleanly
+        const exitedCleanly = await new Promise((done) => {
+          let finished = false;
+          const finish = (ok) => {
+            if (finished) return;
+            finished = true;
+            done(ok);
+          };
+          proc.once('exit', () => finish(true));
+          try {
+            if (proc.exitCode !== null || proc.signalCode !== null) {
+              return finish(true);
+            }
+            proc.kill('SIGTERM');
+          } catch {
+            return finish(true);
+          }
           setTimeout(() => {
             try { proc.kill('SIGKILL'); } catch {}
-          }, 300);
-        } catch {}
+          }, 250);
+          setTimeout(() => finish(false), 600);
+        });
 
         this.processes.delete(numericId);
         try { if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile); } catch {}
         try { if (fs.existsSync(configFile)) fs.unlinkSync(configFile); } catch {}
+        closeLogStream();
 
         try {
-          fs.appendFileSync(logFile, `[System] 启动失败: ${errMsg}\n`);
+          fs.appendFileSync(
+            logFile,
+            `[System] 启动失败: ${errMsg}${exitedCleanly ? '（已终止本地 frpc 进程）' : '（已发送强制终止信号）'}\n`
+          );
         } catch {}
 
         reject(new Error(errMsg));
@@ -1108,7 +1144,10 @@ class FrpcManager {
           ) {
             console.error(`[frpcManager] Proxy error detected in tunnel ${numericId}: ${text.trim()}`);
             procRecord.hasError = true;
+            this.processes.delete(numericId);
+            try { if (fs.existsSync(pidFile)) fs.unlinkSync(pidFile); } catch {}
             try { proc.kill('SIGKILL'); } catch {}
+            closeLogStream();
           }
         };
         proc.stdout.on('data', onRuntimeError);
