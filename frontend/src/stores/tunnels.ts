@@ -31,6 +31,8 @@ export interface FrpTunnel {
   remote_port: number;
   remarks: string;
   bind_domain: string | null;
+  bind_domains: string[];
+  auto_tls: boolean;
   node_id: number;
   node_name: string;
   node_ip: string;
@@ -144,8 +146,14 @@ export const useTunnelsStore = defineStore('tunnels', () => {
         tunnels.value = res.data.map((item: any) => {
           const matchedNode = nodes.value.find(n => n.id === item.node_id);
           const isWeb = (item.type || '').toLowerCase() === 'http' || (item.type || '').toLowerCase() === 'https';
-          const addrDomain = isWeb && item.bind_domain
-            ? item.bind_domain
+          const bindDomains = Array.isArray(item.bind_domains)
+            ? item.bind_domains
+            : item.bind_domain
+            ? String(item.bind_domain).split('|').filter(Boolean)
+            : [];
+          const autoTls = (item.type || '').toLowerCase() === 'https' && Number(item.auto_tls) === 1;
+          const addrDomain = isWeb && bindDomains.length
+            ? bindDomains.join('、')
             : (matchedNode?.domain ? `${matchedNode.domain}:${item.remote_port}` : (matchedNode?.ip ? `${matchedNode.ip}:${item.remote_port}` : ''));
           const addrIp = matchedNode?.ip ? `${matchedNode.ip}:${item.remote_port}` : '';
 
@@ -157,7 +165,9 @@ export const useTunnelsStore = defineStore('tunnels', () => {
             local_port: item.local_port || 25565,
             remote_port: item.remote_port,
             remarks: item.remarks || '',
-            bind_domain: item.bind_domain || null,
+            bind_domain: bindDomains[0] || item.bind_domain || null,
+            bind_domains: bindDomains,
+            auto_tls: autoTls,
             node_id: item.node_id,
             node_name: matchedNode?.name || `节点 #${item.node_id}`,
             node_ip: matchedNode?.ip || '',

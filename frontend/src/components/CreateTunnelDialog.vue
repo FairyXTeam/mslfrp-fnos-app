@@ -6,6 +6,7 @@ import { useTunnelsStore, FrpNode, FrpTunnel } from '../stores/tunnels';
 import { useAppStore } from '../stores/app';
 import BaseModal from './common/BaseModal.vue';
 import BaseSelect, { SelectOption } from './common/BaseSelect.vue';
+import TunnelDnsHint from './TunnelDnsHint.vue';
 import {
   SparklesIcon,
   MagnifyingGlassIcon,
@@ -91,10 +92,69 @@ const form = reactive({
   local_ip: '127.0.0.1',
   local_port: 25565,
   remote_port: '' as number | string,
-  bind_domain: '',
+  bindDomains: [] as string[],
+  domainDraft: '',
+  autoTls: false,
   remarks: '无',
   extra_config: ''
 });
+
+const maxDomains = 32;
+const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const domainError = ref('');
+
+const isWebTunnel = computed(() => form.type === 'http' || form.type === 'https');
+const autoTlsEnabled = computed(() => form.type === 'https' && form.autoTls);
+const draftDomain = computed(() => form.domainDraft.trim().toLowerCase().replace(/\.$/, ''));
+const domainsForDns = computed(() => {
+  const draft = draftDomain.value;
+  return isDomain(draft) && !form.bindDomains.includes(draft)
+    ? [...form.bindDomains, draft]
+    : form.bindDomains;
+});
+
+function isDomain(domain: string) {
+  const host = domain.replace(/^\*\./, '');
+  const labels = host.split('.');
+  return (
+    domain.length <= 253 &&
+    labels.length > 1 &&
+    !/^\d+(\.\d+){3}$/.test(host) &&
+    labels.every((label) => dnsLabel.test(label))
+  );
+}
+
+function addDomain(): boolean {
+  const domain = draftDomain.value;
+  if (!domain) return true;
+  if (!isDomain(domain)) {
+    domainError.value = '请输入完整域名，例如 site.example.com';
+    return false;
+  }
+  if (form.bindDomains.includes(domain)) {
+    domainError.value = '该域名已添加';
+    return false;
+  }
+  if (form.bindDomains.length >= maxDomains) {
+    domainError.value = `最多绑定 ${maxDomains} 个域名`;
+    return false;
+  }
+  form.bindDomains.push(domain);
+  form.domainDraft = '';
+  domainError.value = '';
+  return true;
+}
+
+function onDomainEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  addDomain();
+}
+
+function removeDomain(domain: string) {
+  form.bindDomains = form.bindDomains.filter((item) => item !== domain);
+  domainError.value = '';
+}
 
 const searchedNodes = computed<FrpNode[]>(() => {
   const kw = nodeSearch.value.trim().toLowerCase();
@@ -198,6 +258,7 @@ watch(
     if (val) {
       nodeSearch.value = '';
       tierFilter.value = 'all';
+      domainError.value = '';
 
       if (tunnelsStore.nodes.length === 0) {
         await tunnelsStore.fetchNodes();
@@ -212,7 +273,13 @@ watch(
         form.local_ip = props.editTunnel.local_ip;
         form.local_port = props.editTunnel.local_port;
         form.remote_port = props.editTunnel.remote_port;
-        form.bind_domain = props.editTunnel.bind_domain || '';
+        form.bindDomains = props.editTunnel.bind_domains?.length
+          ? [...props.editTunnel.bind_domains]
+          : props.editTunnel.bind_domain
+          ? String(props.editTunnel.bind_domain).split('|').filter(Boolean)
+          : [];
+        form.domainDraft = '';
+        form.autoTls = !!props.editTunnel.auto_tls;
         form.remarks = props.editTunnel.remarks || '';
       } else {
         form.id = 0;
@@ -222,7 +289,9 @@ watch(
         form.local_ip = '127.0.0.1';
         form.local_port = 25565;
         form.remote_port = '';
-        form.bind_domain = '';
+        form.bindDomains = [];
+        form.domainDraft = '';
+        form.autoTls = false;
         form.remarks = '无';
         form.extra_config = '';
         generateRandomName();
@@ -270,8 +339,31 @@ async function handleSubmit() {
     toast.warning('请正确填写本地目标 IP 与端口');
     return;
   }
-  if (!form.remote_port && form.type !== 'http' && form.type !== 'https') {
+  if (!isWebTunnel.value && !form.remote_port) {
     toast.warning('请填写远程端口');
+    return;
+  }
+  if (isWebTunnel.value) {
+    if (!addDomain()) return;
+    if (!form.bindDomains.length) {
+      domainError.value = '请至少绑定一个域名';
+      toast.warning('请至少绑定一个域名');
+      return;
+    }
+    if (autoTlsEnabled.value && form.bindDomains.some((domain) => domain.startsWith('*.'))) {
+      domainError.value = 'AutoTLS 暂不支持通配符域名';
+      toast.warning('AutoTLS 暂不支持通配符域名');
+      return;
+    }
+  }
+  if (
+    autoTlsEnabled.value &&
+    form.extra_config &&
+    /^\s*(?:\[+\s*(?:proxies|["']proxies["'])\s*\.\s*)?(?:plugin|["']plugin["'])\s*[.=\]]/m.test(
+      form.extra_config
+    )
+  ) {
+    toast.warning('自动申请证书已配置客户端插件，请移除高级附加参数里的 plugin 配置');
     return;
   }
 
@@ -287,18 +379,25 @@ async function handleSubmit() {
       name: form.name,
       local_ip: form.local_ip,
       local_port: Number(form.local_port),
-      remote_port: Number(form.remote_port) || 80,
+      ...(isWebTunnel.value ? {} : { remote_port: Number(form.remote_port) }),
       type: form.type,
       protocol: form.protocol,
       use_kcp: form.protocol === 'kcp',
-      bind_domain: form.bind_domain || null,
+      ...(isWebTunnel.value && form.bindDomains.length > 1
+        ? { bind_domains: [...form.bindDomains] }
+        : { bind_domain: isWebTunnel.value ? form.bindDomains[0] : '' }),
+      auto_tls: autoTlsEnabled.value,
       remarks: form.remarks || '无',
       extra_config: form.extra_config || null
     };
 
     const res = await post('/api/frp/addTunnel', payload);
     if (res && res.code === 200) {
-      toast.success('隧道创建成功！');
+      toast.success(
+        autoTlsEnabled.value
+          ? '隧道创建成功，请完成域名解析后启动隧道。'
+          : '隧道创建成功！'
+      );
       emit('update:visible', false);
       emit('success');
       await tunnelsStore.fetchTunnels();
@@ -322,13 +421,13 @@ async function handleSubmit() {
     :closeOnClickOverlay="false"
     bodyClass="p-0 overflow-y-auto md:overflow-hidden max-h-[calc(88vh-120px)] flex flex-col"
   >
-    <div class="flex-1 min-h-0 flex flex-col md:flex-row md:divide-x md:divide-zinc-100 md:dark:divide-zinc-800/80">
+    <div class="flex flex-col md:flex-row md:flex-1 md:min-h-0 md:divide-x md:divide-zinc-100 md:dark:divide-zinc-800/80">
       <!-- Left Column: Categorized Node Selector (Free / Advanced / Super) -->
       <div
-        class="w-full md:w-[44%] flex flex-col min-h-0 border-b md:border-b-0 border-zinc-100 dark:border-zinc-800/80 bg-zinc-50/40 dark:bg-zinc-900/40"
+        class="w-full md:w-[44%] shrink-0 md:shrink flex flex-col md:min-h-0 border-b md:border-b-0 border-zinc-100 dark:border-zinc-800/80 bg-zinc-50/40 dark:bg-zinc-900/40"
       >
-        <!-- Sticky Search & Tier Tabs -->
-        <div class="shrink-0 p-4 border-b border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-2.5">
+        <!-- Search & Tier Tabs -->
+        <div class="shrink-0 p-3.5 sm:p-4 border-b border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-2.5">
           <div class="flex items-center justify-between">
             <label class="text-xs font-bold text-zinc-800 dark:text-zinc-200">选择穿透节点</label>
             <span class="text-[11px] text-zinc-400">共 {{ tunnelsStore.nodes.length }} 个节点</span>
@@ -387,8 +486,8 @@ async function handleSubmit() {
           </div>
         </div>
 
-        <!-- Categorized Node List -->
-        <div class="flex-1 max-h-64 md:max-h-none md:overflow-y-auto p-3 flex flex-col gap-4">
+        <!-- Categorized Node List (Scrollable on both mobile and PC so it never overlaps) -->
+        <div class="max-h-56 md:max-h-none md:flex-1 overflow-y-auto overscroll-contain p-3 flex flex-col gap-4">
           <div v-if="groupedNodes.length === 0" class="py-10 text-center text-xs text-zinc-400">
             没有匹配的穿透节点
           </div>
@@ -500,7 +599,7 @@ async function handleSubmit() {
       </div>
 
       <!-- Right Column: Selected Node Summary & Tunnel Parameters -->
-      <div class="w-full md:w-[56%] flex flex-col min-h-0 md:overflow-y-auto p-4 sm:p-5 gap-4 bg-white dark:bg-zinc-900">
+      <div class="w-full md:w-[56%] flex flex-col md:min-h-0 md:overflow-y-auto p-4 sm:p-5 gap-4 bg-white dark:bg-zinc-900">
         <!-- Selected Node Detail Card -->
         <div
           v-if="selectedNode"
@@ -589,8 +688,8 @@ async function handleSubmit() {
             />
           </div>
 
-          <!-- Remote Port -->
-          <div class="flex flex-col gap-1.5">
+          <!-- Remote Port (only for TCP/UDP) -->
+          <div v-if="!isWebTunnel" class="flex flex-col gap-1.5">
             <div class="flex items-center justify-between">
               <label class="text-xs font-medium text-zinc-700 dark:text-zinc-300">远程映射端口</label>
               <button
@@ -611,29 +710,100 @@ async function handleSubmit() {
           </div>
 
           <!-- Acceleration Protocol -->
-          <div class="flex flex-col gap-1.5">
+          <div :class="['flex flex-col gap-1.5', isWebTunnel ? 'sm:col-span-2' : '']">
             <label class="text-xs font-medium text-zinc-700 dark:text-zinc-300">传输加速协议</label>
             <BaseSelect v-model="form.protocol" :options="protocolOptions" />
           </div>
 
-          <!-- HTTP/HTTPS Bind Domain -->
-          <div v-if="form.type === 'http' || form.type === 'https'" class="sm:col-span-2 flex flex-col gap-1.5">
+          <!-- HTTP/HTTPS Multi-Domain Binding & DNS Hint -->
+          <div v-if="isWebTunnel" class="sm:col-span-2 flex flex-col gap-2">
             <label class="text-xs font-medium text-zinc-700 dark:text-zinc-300">绑定自定义域名</label>
-            <input
-              v-model="form.bind_domain"
-              type="text"
-              placeholder="例如: nas.mycustomdomain.com"
-              class="w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+            <div
+              class="flex min-h-9 flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2.5 py-1.5 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 transition-all"
+            >
+              <span
+                v-for="domain in form.bindDomains"
+                :key="domain"
+                class="inline-flex max-w-full min-w-0 items-center gap-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-200"
+              >
+                <span class="break-all">{{ domain }}</span>
+                <button
+                  type="button"
+                  :aria-label="`移除 ${domain}`"
+                  @click="removeDomain(domain)"
+                  class="inline-flex w-4 h-4 shrink-0 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-blue-600 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-900 p-0 text-xs"
+                >
+                  ×
+                </button>
+              </span>
+              <input
+                v-model="form.domainDraft"
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="例如: site.example.com"
+                @input="domainError = ''"
+                @keydown.enter="onDomainEnter"
+                class="min-h-6 min-w-28 flex-1 border-0 bg-transparent px-1 text-xs text-zinc-900 dark:text-zinc-100 outline-none placeholder:text-zinc-400"
+              />
+              <button
+                type="button"
+                :disabled="!draftDomain"
+                @click="addDomain"
+                class="ml-auto shrink-0 cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50 disabled:cursor-default disabled:opacity-40"
+              >
+                添加
+              </button>
+            </div>
+            <p class="m-0 text-[11px] text-zinc-400 dark:text-zinc-500">
+              输入后按回车或点击添加，最多可绑定 32 个域名。
+            </p>
+            <p v-if="domainError" role="alert" class="m-0 text-[11px] text-rose-600 dark:text-rose-400">
+              {{ domainError }}
+            </p>
+
+            <TunnelDnsHint
+              :domains="domainsForDns"
+              :node-domain="selectedNode?.domain"
+              :node-ip="selectedNode?.ip"
+              :auto-tls="autoTlsEnabled"
             />
+
             <span
               v-if="selectedNode?.is_non_mainland !== 1"
               class="text-[11px] text-zinc-400 dark:text-zinc-500"
             >
-              大陆节点建站需提前在白名单管理中添加根域名
+              大陆节点建站需提前在白名单管理中添加根域名。
             </span>
             <span v-else class="text-[11px] text-emerald-600 dark:text-emerald-400">
-              非大陆节点建站无需域名白名单
+              非大陆节点建站无需域名白名单。
             </span>
+          </div>
+
+          <!-- HTTPS AutoTLS Switch -->
+          <div
+            v-if="form.type === 'https'"
+            class="sm:col-span-2 pt-2.5 border-t border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-1.5"
+          >
+            <label class="flex items-center justify-between gap-3 cursor-pointer">
+              <span class="text-xs font-medium text-zinc-700 dark:text-zinc-300">自动申请证书 (AutoTLS)</span>
+              <span class="relative inline-flex h-5 w-9 shrink-0">
+                <input v-model="form.autoTls" type="checkbox" role="switch" class="peer sr-only" />
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-0 rounded-full bg-zinc-300 dark:bg-zinc-600 transition-colors after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-blue-600 peer-checked:after:translate-x-4"
+                ></span>
+              </span>
+            </label>
+            <p class="m-0 text-[11px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+              开启即同意
+              <a
+                href="https://letsencrypt.org/repository/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-blue-600 dark:text-blue-400 underline"
+              >Let's Encrypt 服务条款</a>。本地是 HTTP 时自动申请证书，已经提供 HTTPS 时直接使用本地证书。
+            </p>
           </div>
 
           <!-- Remarks -->
@@ -653,7 +823,7 @@ async function handleSubmit() {
             <textarea
               v-model="form.extra_config"
               rows="2"
-              placeholder="非专业用户请留空"
+              placeholder="自定义 frpc 附加参数，非专业用户请留空"
               class="w-full bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all resize-none"
             ></textarea>
           </div>

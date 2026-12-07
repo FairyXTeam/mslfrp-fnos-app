@@ -36,6 +36,7 @@ export const useAppStore = defineStore('app', () => {
   const isLoggedIn = ref(false);
   const showLoginDialog = ref(false);
   const loadingUser = ref(false);
+  const initializingAuth = ref(true);
 
   const userInfo = ref({
     uid: 0,
@@ -251,22 +252,27 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function initAuth() {
-    // 1. Theme initialization (Defaults to auto following system/browser)
-    initTheme();
+    initializingAuth.value = true;
+    try {
+      // 1. Theme initialization (Defaults to auto following system/browser)
+      initTheme();
 
-    // 2. Fetch app persistent configuration from backend (config.json)
-    await fetchAppConfig();
+      // 2. Fetch app persistent configuration from backend (config.json)
+      await fetchAppConfig();
 
-    // 3. Always verify token with backend on startup
-    const valid = await verifyAndFetchUserInfo();
-    if (!valid) {
-      isLoggedIn.value = false;
-      showLoginDialog.value = true;
-    } else {
-      const pending = readPendingPurchase();
-      if (pending && pending.order.uid === userInfo.value.uid) {
-        currentTab.value = 'shop';
+      // 3. Always verify token with backend on startup
+      const valid = await verifyAndFetchUserInfo();
+      if (!valid) {
+        isLoggedIn.value = false;
+        showLoginDialog.value = true;
+      } else {
+        const pending = readPendingPurchase();
+        if (pending && pending.order.uid === userInfo.value.uid) {
+          currentTab.value = 'shop';
+        }
       }
+    } finally {
+      initializingAuth.value = false;
     }
   }
 
@@ -415,6 +421,7 @@ export const useAppStore = defineStore('app', () => {
     isLoggedIn,
     showLoginDialog,
     loadingUser,
+    initializingAuth,
     userInfo,
     isVip,
     isRealNamed,

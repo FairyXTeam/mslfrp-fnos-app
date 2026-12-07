@@ -127,6 +127,15 @@ function handleNav(id: string) {
         </div>
       </div>
 
+      <!-- Auto-login verifying state -->
+      <div
+        v-else-if="appStore.initializingAuth || appStore.loadingUser"
+        class="w-full h-[36px] flex items-center justify-center gap-2 rounded-md bg-zinc-200/60 dark:bg-zinc-800/80 text-zinc-500 dark:text-zinc-400 text-xs font-medium"
+      >
+        <span class="w-3.5 h-3.5 rounded-full border-2 border-zinc-400/50 border-t-blue-500 animate-spin"></span>
+        <span>正在登录...</span>
+      </div>
+
       <!-- Not logged in prompt -->
       <button
         v-else
@@ -262,6 +271,15 @@ function handleNav(id: string) {
           <span>积分: <strong class="text-zinc-700 dark:text-zinc-300">{{ appStore.userInfo.score }}</strong></span>
           <span>隧道: <strong class="text-zinc-700 dark:text-zinc-300">{{ appStore.userInfo.usedTunnels }}/{{ appStore.userInfo.maxTunnels || '∞' }}</strong></span>
         </div>
+      </div>
+
+      <!-- Auto-login verifying state -->
+      <div
+        v-else-if="appStore.initializingAuth || appStore.loadingUser"
+        class="w-full py-2.5 px-3 rounded-xl bg-zinc-100 dark:bg-zinc-800/70 text-zinc-500 dark:text-zinc-400 text-xs font-medium flex items-center justify-center gap-2"
+      >
+        <span class="w-3.5 h-3.5 rounded-full border-2 border-zinc-400/50 border-t-blue-500 animate-spin"></span>
+        <span>正在自动登录...</span>
       </div>
 
       <!-- Not logged in prompt -->

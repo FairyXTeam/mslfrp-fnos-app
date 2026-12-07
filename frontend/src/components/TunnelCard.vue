@@ -34,6 +34,8 @@ const props = defineProps<{
     total_traffic: number;
     status: number;
     ban?: string | null;
+    auto_tls?: boolean;
+    bind_domains?: string[];
   };
   liveStatus?: {
     running: boolean;
@@ -207,6 +209,13 @@ function formatTraffic(mb: number) {
           </h3>
           <span class="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 shrink-0">
             {{ tunnel.type }}
+          </span>
+          <span
+            v-if="tunnel.auto_tls"
+            class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40 shrink-0"
+            title="已启用自动申请 HTTPS 证书 (AutoTLS)"
+          >
+            AutoTLS
           </span>
         </div>
       </div>

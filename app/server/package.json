@@ -1,6 +1,6 @@
 {
   "name": "mslfrp-fnos-backend",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "MSL FRP Backend Service for fnOS",
   "main": "index.js",
   "scripts": {

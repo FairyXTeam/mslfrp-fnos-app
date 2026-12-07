@@ -95,7 +95,27 @@ onMounted(() => {
 
         <!-- View Component Container with KeepAlive -->
         <div :class="['flex-1 overflow-hidden relative', appStore.layoutTheme === 'fnos' ? 'fnos-content-scroll' : '']">
-          <KeepAlive>
+          <!-- Auto-login verification loading state -->
+          <div
+            v-if="appStore.initializingAuth"
+            class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 p-6 text-center"
+          >
+            <div class="relative flex items-center justify-center w-14 h-14">
+              <div class="w-14 h-14 rounded-full border-3 border-zinc-200 dark:border-zinc-700/80 border-t-blue-600 dark:border-t-blue-400 animate-spin"></div>
+              <img
+                src="./assets/logo.png"
+                onerror="this.src='./images/icon_64.png'"
+                alt="MSL"
+                class="w-8 h-8 rounded-lg absolute"
+              />
+            </div>
+            <div class="flex flex-col gap-1">
+              <span class="text-sm font-bold text-zinc-900 dark:text-zinc-100">正在自动登录...</span>
+              <span class="text-xs text-zinc-400 dark:text-zinc-500">正在校验本地授权凭证与同步账户信息</span>
+            </div>
+          </div>
+
+          <KeepAlive v-else>
             <component :is="currentViewComponent" :key="appStore.currentTab" />
           </KeepAlive>
         </div>
