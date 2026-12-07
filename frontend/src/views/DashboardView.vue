@@ -27,6 +27,9 @@ import {
   MegaphoneIcon
 } from '@heroicons/vue/24/outline';
 
+declare const __APP_VERSION__: string;
+const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
+
 const appStore = useAppStore();
 const tunnelsStore = useTunnelsStore();
 
@@ -572,7 +575,7 @@ onMounted(async () => {
             </div>
           </div>
           <span class="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400 border border-blue-200/60 dark:border-blue-900/40">
-            v1.0.0
+            v{{ appVersion }}
           </span>
         </div>
 
@@ -583,7 +586,7 @@ onMounted(async () => {
         <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 pt-1 text-xs">
           <div class="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-0.5">
             <span class="text-zinc-400 text-[10px]">客户端版本</span>
-            <span class="font-mono font-semibold text-zinc-800 dark:text-zinc-200">1.0.0 (Native)</span>
+            <span class="font-mono font-semibold text-zinc-800 dark:text-zinc-200">{{ appVersion }} (Native)</span>
           </div>
 
           <div class="p-3 rounded-xl bg-zinc-50 dark:bg-zinc-800/40 border border-zinc-100 dark:border-zinc-800/80 flex flex-col gap-0.5">

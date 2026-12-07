@@ -68,12 +68,6 @@ jobs:
           fnpack cert import -key "$KEY_FILE" -crt "$CRT_FILE"
           fnpack cert status
 
-      - name: Build Vue Frontend
-        run: |
-          cd frontend
-          npm install
-          npm run build
-
       - name: Extract Version
         id: get_version
         run: |
@@ -88,6 +82,14 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "Building with target version: $VERSION"
+
+      - name: Build Vue Frontend
+        env:
+          VITE_APP_VERSION: ${{ steps.get_version.outputs.VERSION }}
+        run: |
+          cd frontend
+          npm install
+          npm run build
 
       - name: Extract Release Notes from CHANGELOGS.md
         run: |
