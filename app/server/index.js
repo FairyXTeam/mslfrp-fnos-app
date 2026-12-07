@@ -42,24 +42,11 @@ function saveAutostartList(list) {
 }
 
 function getAppConfig() {
-  try {
-    const f = path.join(PKG_VAR, 'data', 'config.json');
-    if (fs.existsSync(f)) {
-      return JSON.parse(fs.readFileSync(f, 'utf8'));
-    }
-  } catch {}
-  return {};
+  return frpcManager.getAppConfig(PKG_VAR);
 }
 
 function saveAppConfig(cfg) {
-  try {
-    const d = path.join(PKG_VAR, 'data');
-    if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
-    const f = path.join(d, 'config.json');
-    fs.writeFileSync(f, JSON.stringify(cfg, null, 2), 'utf8');
-  } catch (err) {
-    console.error('[mslfrp-backend] Failed to save config.json:', err);
-  }
+  return frpcManager.saveAppConfig(PKG_VAR, cfg);
 }
 
 function checkAccountSwitch(newUid, username) {
@@ -80,8 +67,7 @@ function checkAccountSwitch(newUid, username) {
   }
 
   // Record active user UID
-  saveAppConfig({
-    ...cfg,
+  frpcManager.updateAppConfig(PKG_VAR, {
     lastUid: Number(newUid),
     lastUsername: username || cfg.lastUsername || ''
   });
@@ -366,27 +352,81 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // 6. frpc Info & Download
+    // 6. frpc Info, Check, Download, Update & Rollback
     if (apiPath === 'frpc/info' && req.method === 'GET') {
-      const binPath = path.join(APP_DEST, 'bin/frpc');
-      const installed = fs.existsSync(binPath);
-      const arch = frpcManager.getSystemArch();
-      return sendJson(res, 200, {
-        code: 200,
-        data: {
-          installed,
-          arch,
-          path: binPath
-        }
-      });
+      const info = frpcManager.getCoreInfo(APP_DEST, PKG_VAR);
+      return sendJson(res, 200, { code: 200, data: info });
     }
 
-    if (apiPath === 'frpc/ensure' && req.method === 'POST') {
+    if (apiPath === 'frpc/check' && req.method === 'GET') {
       try {
-        const frpcPath = await frpcManager.ensureFrpc(APP_DEST);
-        return sendJson(res, 200, { code: 200, msg: 'frpc 客户端准备就绪', data: { path: frpcPath } });
+        const result = await frpcManager.checkForUpdates(APP_DEST, PKG_VAR);
+        return sendJson(res, 200, { code: 200, data: result });
       } catch (err) {
-        return sendJson(res, 500, { code: 500, msg: `下载 frpc 失败: ${err.message}` });
+        console.error('[mslfrp-backend] frpc/check error:', err);
+        return sendJson(res, 500, {
+          code: 500,
+          msg: `检查核心更新失败: ${err.message}`,
+          data: { recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+        });
+      }
+    }
+
+    if ((apiPath === 'frpc/ensure' || apiPath === 'frpc/update') && req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const userToken = body.userToken || req.headers.authorization?.replace(/^Bearer\s+/i, '') || cloudProxy.getToken(PKG_VAR) || '';
+      const force = apiPath === 'frpc/ensure'
+        ? (body.force !== undefined ? Boolean(body.force) : true)
+        : Boolean(body.force);
+      try {
+        const result = await frpcManager.installOrUpdateFrpc(APP_DEST, PKG_VAR, {
+          force,
+          trigger: 'manual',
+          userToken
+        });
+        if (result.rolledBack) {
+          return sendJson(res, 500, {
+            code: 500,
+            msg: result.message,
+            data: { ...result, recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+          });
+        }
+        return sendJson(res, 200, {
+          code: 200,
+          msg: result.message || 'frpc 客户端核心已准备就绪',
+          data: { ...result, recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+        });
+      } catch (err) {
+        console.error(`[mslfrp-backend] ${apiPath} error:`, err);
+        return sendJson(res, 500, {
+          code: 500,
+          msg: `下载/更新 frpc 失败: ${err.message}`,
+          data: { recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+        });
+      }
+    }
+
+    if (apiPath === 'frpc/rollback' && req.method === 'POST') {
+      const body = await parseJsonBody(req);
+      const userToken = body.userToken || req.headers.authorization?.replace(/^Bearer\s+/i, '') || cloudProxy.getToken(PKG_VAR) || '';
+      try {
+        const result = await frpcManager.rollbackFrpc(APP_DEST, PKG_VAR, {
+          userToken,
+          reason: '用户在系统设置手动回退上一版本',
+          restartRunning: true
+        });
+        return sendJson(res, 200, {
+          code: 200,
+          msg: result.message,
+          data: { ...result, recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+        });
+      } catch (err) {
+        console.error('[mslfrp-backend] frpc/rollback error:', err);
+        return sendJson(res, 500, {
+          code: 500,
+          msg: `回退核心失败: ${err.message}`,
+          data: { recentLogs: frpcManager.getCoreLogs(PKG_VAR, 80) }
+        });
       }
     }
 
@@ -398,9 +438,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST') {
         const body = await parseJsonBody(req);
-        const currentConfig = getAppConfig();
-        const updatedConfig = { ...currentConfig, ...body };
-        saveAppConfig(updatedConfig);
+        const updatedConfig = frpcManager.updateAppConfig(PKG_VAR, body);
         return sendJson(res, 200, { code: 200, msg: '配置保存成功', data: updatedConfig });
       }
     }
@@ -440,33 +478,117 @@ const server = http.createServer(async (req, res) => {
   serveStatic(req, res, filePath);
 });
 
-// Startup handling
-function runAutostartTunnels() {
+// Startup handling: sync legacy version -> auto-update frpc -> start autostart tunnels (with rollback on crash)
+function runStartupLifecycle() {
+  try {
+    frpcManager.syncLegacyFrpcVersion(APP_DEST, PKG_VAR);
+  } catch (e) {
+    console.warn('[mslfrp-backend] Failed to sync legacy frpc version:', e.message);
+  }
+
   setTimeout(async () => {
     try {
+      const userToken = cloudProxy.getToken(PKG_VAR) || '';
+      const cfg = getAppConfig();
+      let autoUpdateResult = null;
+
+      if (cfg.frpcAutoUpdate !== false) {
+        try {
+          autoUpdateResult = await frpcManager.autoUpdateFrpc(APP_DEST, PKG_VAR, userToken);
+        } catch (err) {
+          frpcManager.appendCoreLog(
+            PKG_VAR,
+            `开机自动更新 frpc 失败，保留现有核心继续执行隧道自启动: ${err.message}`,
+            'WARN'
+          );
+        }
+      }
+
       const autostartIds = getAutostartList();
       if (!autostartIds || !autostartIds.length) {
         console.log('[mslfrp-backend] No autostart tunnels configured');
         return;
       }
-      const userToken = cloudProxy.getToken(PKG_VAR);
       if (!userToken) {
         console.log('[mslfrp-backend] Autostart: No active user token found, launching tunnels via persistent cached configs...');
       }
+
+      const launchAutostartBatch = async (ids) => {
+        const currentStatus = frpcManager.getTunnelStatus(PKG_VAR, ids);
+        const results = [];
+        for (const tunnelId of ids) {
+          if (currentStatus[tunnelId]?.running) {
+            results.push({ id: tunnelId, ok: true, alreadyRunning: true });
+            continue;
+          }
+          try {
+            console.log(`[mslfrp-backend] Autostarting tunnel ${tunnelId}...`);
+            await frpcManager.startTunnel(APP_DEST, PKG_VAR, userToken, tunnelId);
+            console.log(`[mslfrp-backend] Tunnel ${tunnelId} autostarted successfully.`);
+            results.push({ id: tunnelId, ok: true });
+          } catch (err) {
+            console.error(`[mslfrp-backend] Failed to autostart tunnel ${tunnelId}:`, err.message);
+            results.push({
+              id: tunnelId,
+              ok: false,
+              error: err.message,
+              isCoreCrash: frpcManager.isCoreCrashError(err.message)
+            });
+          }
+        }
+        return results;
+      };
+
       console.log(`[mslfrp-backend] Executing autostart for ${autostartIds.length} tunnel(s)...`);
-      for (const tunnelId of autostartIds) {
-        try {
-          console.log(`[mslfrp-backend] Autostarting tunnel ${tunnelId}...`);
-          await frpcManager.startTunnel(APP_DEST, PKG_VAR, userToken || '', tunnelId);
-          console.log(`[mslfrp-backend] Tunnel ${tunnelId} autostarted successfully.`);
-        } catch (err) {
-          console.error(`[mslfrp-backend] Failed to autostart tunnel ${tunnelId}:`, err.message);
+      const results = await launchAutostartBatch(autostartIds);
+
+      // If frpc was just auto-updated at boot and autostart tunnels crashed due to core incompatibility, roll back and retry
+      if (autoUpdateResult && autoUpdateResult.updated && frpcManager.hasBackup(APP_DEST)) {
+        const succeeded = results.filter((r) => r.ok);
+        const failed = results.filter((r) => !r.ok);
+        const hasCoreCrash = failed.some((r) => r.isCoreCrash);
+        const allFailed = succeeded.length === 0 && failed.length > 0;
+
+        if (hasCoreCrash || allFailed) {
+          const firstErr = failed[0]?.error || '自启动隧道启动失败';
+          frpcManager.appendCoreLog(
+            PKG_VAR,
+            `开机自启动隧道在更新后的 frpc (${autoUpdateResult.version}) 下启动异常 (${firstErr})，正在自动回退至上一版本并重新自启动`,
+            'ERROR'
+          );
+          try {
+            await frpcManager.rollbackFrpc(APP_DEST, PKG_VAR, {
+              userToken,
+              reason: `开机自启动隧道异常: ${firstErr}`,
+              markFailedVersion: autoUpdateResult.version,
+              restartRunning: false
+            });
+            const failedIds = failed.map((f) => f.id);
+            await launchAutostartBatch(failedIds.length > 0 ? failedIds : autostartIds);
+          } catch (rbErr) {
+            frpcManager.appendCoreLog(PKG_VAR, `开机自动回退失败: ${rbErr.message}`, 'ERROR');
+          }
         }
       }
     } catch (e) {
       console.error('[mslfrp-backend] Autostart error:', e);
     }
-  }, 3000);
+  }, 2500);
+}
+
+// Background keeper: check for frpc core updates every 12 hours if auto-update is enabled
+function startFrpcAutoUpdateKeeper() {
+  const CHECK_INTERVAL = 12 * 3600 * 1000;
+  setInterval(async () => {
+    try {
+      const cfg = getAppConfig();
+      if (cfg.frpcAutoUpdate === false) return;
+      const userToken = cloudProxy.getToken(PKG_VAR) || '';
+      await frpcManager.autoUpdateFrpc(APP_DEST, PKG_VAR, userToken);
+    } catch (err) {
+      console.warn('[mslfrp-backend] Scheduled frpc auto-update check error:', err.message);
+    }
+  }, CHECK_INTERVAL);
 }
 
 // Background keeper: keep user token automatically renewed every 12 hours
@@ -491,13 +613,15 @@ if (SOCKET_PATH) {
   server.listen(SOCKET_PATH, () => {
     try { fs.chmodSync(SOCKET_PATH, 0o777); } catch {}
     console.log(`[mslfrp-backend] Server listening on socket: ${SOCKET_PATH}`);
-    runAutostartTunnels();
+    runStartupLifecycle();
+    startFrpcAutoUpdateKeeper();
     startTokenRenewalKeeper();
   });
 } else if (PORT) {
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`[mslfrp-backend] Server listening on local HTTP port: 127.0.0.1:${PORT}`);
-    runAutostartTunnels();
+    runStartupLifecycle();
+    startFrpcAutoUpdateKeeper();
     startTokenRenewalKeeper();
   });
 }
