@@ -36,8 +36,48 @@ class FrpcManager {
     return path.join(appDest, 'bin', 'frpc.bak');
   }
 
+  getPersistentFrpcPath(pkgVar) {
+    return pkgVar ? path.join(pkgVar, 'bin', 'frpc') : '';
+  }
+
+  getPersistentBackupPath(pkgVar) {
+    return pkgVar ? path.join(pkgVar, 'bin', 'frpc.bak') : '';
+  }
+
   hasBackup(appDest) {
     return fs.existsSync(this.getFrpcBackupPath(appDest));
+  }
+
+  _copyFileAtomic(srcPath, destPath, mode = 0o755) {
+    const destDir = path.dirname(destPath);
+    if (!fs.existsSync(destDir)) {
+      fs.mkdirSync(destDir, { recursive: true });
+    }
+    const tmp = `${destPath}.tmp.${process.pid}.${Date.now()}`;
+    fs.copyFileSync(srcPath, tmp);
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, destPath);
+  }
+
+  syncToPersistentBin(appDest, pkgVar) {
+    if (!pkgVar) return;
+    const frpcPath = this.getFrpcPath(appDest);
+    const backupPath = this.getFrpcBackupPath(appDest);
+    const persistPath = this.getPersistentFrpcPath(pkgVar);
+    const persistBackupPath = this.getPersistentBackupPath(pkgVar);
+
+    try {
+      if (fs.existsSync(frpcPath)) {
+        this._copyFileAtomic(frpcPath, persistPath, 0o755);
+      }
+      if (fs.existsSync(backupPath)) {
+        this._copyFileAtomic(backupPath, persistBackupPath, 0o755);
+      } else if (persistBackupPath && fs.existsSync(persistBackupPath)) {
+        try { fs.unlinkSync(persistBackupPath); } catch {}
+      }
+    } catch (e) {
+      console.warn('[frpcManager] Failed to sync frpc binary to persistent storage:', e.message);
+    }
   }
 
   isCoreUpdating() {
@@ -224,21 +264,30 @@ class FrpcManager {
         path: parsedUrl.pathname + parsedUrl.search,
         method: options.method || 'GET',
         headers: {
-          'User-Agent': 'MSL-FRP-fnOS/1.2.2',
+          'User-Agent': 'MSL-FRP-fnOS/1.2.3',
           ...(options.headers || {})
         }
       };
 
       let settled = false;
+      let req = null;
+      const overallTimer = setTimeout(() => {
+        const err = new Error(`请求总耗时超时 (${Math.round(timeoutMs / 1000)}s)`);
+        if (req) req.destroy(err);
+        finishErr(err);
+      }, timeoutMs);
+
       const finishErr = (err) => {
+        clearTimeout(overallTimer);
         if (settled) return;
         settled = true;
         reject(err);
       };
 
-      const req = transport.request(reqOptions, (res) => {
+      req = transport.request(reqOptions, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
           res.resume();
+          clearTimeout(overallTimer);
           const nextUrl = new URL(res.headers.location, targetUrl).toString();
           settled = true;
           doRequest(nextUrl, redirectsLeft - 1).then(resolve, reject);
@@ -248,6 +297,7 @@ class FrpcManager {
         let data = '';
         res.on('data', chunk => { data += chunk; });
         res.on('end', () => {
+          clearTimeout(overallTimer);
           if (settled) return;
           if (res.statusCode < 200 || res.statusCode >= 300) {
             return finishErr(new Error(`HTTP ${res.statusCode}: ${data.slice(0, 120)}`));
@@ -288,8 +338,14 @@ class FrpcManager {
       let settled = false;
       let file = null;
       let currentReq = null;
+      const overallTimer = setTimeout(() => {
+        const err = new Error(`下载总耗时超时 (${Math.round(timeoutMs / 1000)}s)`);
+        if (currentReq) currentReq.destroy(err);
+        fail(err);
+      }, timeoutMs);
 
       const fail = (err) => {
+        clearTimeout(overallTimer);
         if (settled) return;
         settled = true;
         if (file) {
@@ -302,10 +358,11 @@ class FrpcManager {
       };
 
       const req = transport.get(parsedUrl, {
-        headers: { 'User-Agent': 'MSL-FRP-fnOS/1.2.2' }
+        headers: { 'User-Agent': 'MSL-FRP-fnOS/1.2.3' }
       }, (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
+          clearTimeout(overallTimer);
           if (redirectsLeft <= 0) {
             return fail(new Error('下载重定向次数过多'));
           }
@@ -333,6 +390,7 @@ class FrpcManager {
 
         file.on('finish', () => {
           file.close((closeErr) => {
+            clearTimeout(overallTimer);
             if (settled) return;
             if (closeErr) return fail(new Error(`关闭临时文件失败: ${closeErr.message}`));
             if (bytes === 0) return fail(new Error('下载的文件为空 (0 字节)'));
@@ -560,6 +618,11 @@ class FrpcManager {
     }
     this.updateAppConfig(pkgVar, patch);
 
+    try { if (fs.existsSync(backupPath)) fs.unlinkSync(backupPath); } catch {}
+    const persistBackupPath = this.getPersistentBackupPath(pkgVar);
+    try { if (persistBackupPath && fs.existsSync(persistBackupPath)) fs.unlinkSync(persistBackupPath); } catch {}
+    this.syncToPersistentBin(appDest, pkgVar);
+
     let restartSummary = { restarted: [], failed: [] };
     if (runningIds.length > 0) {
       restartSummary = await this.restartTunnels(appDest, pkgVar, userToken, runningIds);
@@ -603,12 +666,73 @@ class FrpcManager {
     return p;
   }
 
+  async restoreLocalFrpcFallback(appDest, pkgVar) {
+    const frpcPath = this.getFrpcPath(appDest);
+    if (fs.existsSync(frpcPath)) {
+      try { fs.chmodSync(frpcPath, 0o755); } catch {}
+      try {
+        await this.verifyFrpcBinary(frpcPath);
+        if (pkgVar && !fs.existsSync(this.getPersistentFrpcPath(pkgVar))) {
+          this.syncToPersistentBin(appDest, pkgVar);
+        }
+        return { restored: false, alreadyPresent: true, path: frpcPath };
+      } catch (e) {
+        this.appendCoreLog(pkgVar, `现有主核心预检异常 (${e.message})，尝试从本地备份恢复`, 'WARN');
+      }
+    }
+
+    const candidates = [
+      { path: this.getFrpcBackupPath(appDest), label: '本地备份 (bin/frpc.bak)', isBackup: true },
+      { path: this.getPersistentFrpcPath(pkgVar), label: '持久化核心 (var/bin/frpc)', isBackup: false },
+      { path: this.getPersistentBackupPath(pkgVar), label: '持久化备份 (var/bin/frpc.bak)', isBackup: true }
+    ];
+
+    const cfg = this.getAppConfig(pkgVar);
+    for (const candidate of candidates) {
+      if (!candidate.path || !fs.existsSync(candidate.path)) continue;
+      try {
+        this._copyFileAtomic(candidate.path, frpcPath, 0o755);
+        const verOut = await this.verifyFrpcBinary(frpcPath);
+        let resolvedVersion = cfg.frpcVersion || LEGACY_FRPC_VERSION;
+        if (candidate.isBackup) {
+          resolvedVersion = cfg.frpcPrevVersion || LEGACY_FRPC_VERSION;
+          this.updateAppConfig(pkgVar, {
+            frpcVersion: resolvedVersion,
+            frpcPrevVersion: undefined,
+            frpcUpdatedAt: new Date().toISOString()
+          });
+        } else if (!cfg.frpcVersion) {
+          resolvedVersion = LEGACY_FRPC_VERSION;
+          this.updateAppConfig(pkgVar, { frpcVersion: resolvedVersion });
+        }
+
+        // Restore backup alongside main if persistent backup exists
+        const persistBak = this.getPersistentBackupPath(pkgVar);
+        const appBak = this.getFrpcBackupPath(appDest);
+        if (!candidate.isBackup && persistBak && fs.existsSync(persistBak) && !fs.existsSync(appBak)) {
+          try { this._copyFileAtomic(persistBak, appBak, 0o755); } catch {}
+        }
+        this.syncToPersistentBin(appDest, pkgVar);
+
+        this.appendCoreLog(
+          pkgVar,
+          `已从${candidate.label}恢复 frpc 核心 (${verOut || resolvedVersion})，可离线或更新失败时直接用于启动隧道`
+        );
+        return { restored: true, source: candidate.label, version: resolvedVersion, path: frpcPath };
+      } catch (e) {
+        this.appendCoreLog(pkgVar, `从${candidate.label}恢复失败: ${e.message}`, 'WARN');
+      }
+    }
+    return { restored: false, alreadyPresent: false, path: frpcPath };
+  }
+
   async installOrUpdateFrpc(appDest, pkgVar, options = {}) {
     const {
       force = false,
       trigger = 'manual',
       userToken = '',
-      apiTimeoutMs = 15000
+      apiTimeoutMs = 15000,
+      downloadTimeoutMs = 60000
     } = options;
 
     return this._runWithCoreLock(async () => {
@@ -683,7 +807,7 @@ class FrpcManager {
         fs.mkdirSync(extractDir, { recursive: true });
 
         this.appendCoreLog(pkgVar, `正在下载版本 ${release.version}: ${release.url}`);
-        const dlInfo = await this.downloadFile(release.url, archivePath, 60000);
+        const dlInfo = await this.downloadFile(release.url, archivePath, downloadTimeoutMs);
         this.appendCoreLog(pkgVar, `压缩包下载完成 (${(dlInfo.bytes / 1024 / 1024).toFixed(2)} MB)`);
 
         if (release.sha256 && dlInfo.sha256 !== release.sha256) {
@@ -771,7 +895,7 @@ class FrpcManager {
           throw installErr;
         }
 
-        // Persist updated version in config.json
+        // Persist updated version in config.json and mirror binaries to persistent PKG_VAR/bin
         const previousVersion = currentVersion || (hadExisting ? LEGACY_FRPC_VERSION : '');
         this.updateAppConfig(pkgVar, {
           frpcVersion: release.version,
@@ -779,6 +903,7 @@ class FrpcManager {
           frpcUpdatedAt: new Date().toISOString(),
           frpcFailedVersion: undefined
         });
+        this.syncToPersistentBin(appDest, pkgVar);
 
         // Stage 3: Restart previously running tunnels and verify none crash due to core incompatibility
         let restartSummary = { restarted: [], failed: [] };
@@ -869,17 +994,40 @@ class FrpcManager {
       }
       if (fs.existsSync(frpcPath)) {
         try { fs.chmodSync(frpcPath, 0o755); } catch {}
-        if (pkgVar) this.syncLegacyFrpcVersion(appDest, pkgVar);
+        if (pkgVar) {
+          this.syncLegacyFrpcVersion(appDest, pkgVar);
+          if (!fs.existsSync(this.getPersistentFrpcPath(pkgVar))) {
+            this.syncToPersistentBin(appDest, pkgVar);
+          }
+        }
         return frpcPath;
+      }
+
+      // Restore from persistent/backup local binary before trying network download
+      if (pkgVar) {
+        const localRestore = await this.restoreLocalFrpcFallback(appDest, pkgVar);
+        if (localRestore.restored || localRestore.alreadyPresent) {
+          return frpcPath;
+        }
       }
     }
 
-    const res = await this.installOrUpdateFrpc(appDest, pkgVar, {
-      force,
-      trigger: options.trigger || 'manual',
-      userToken: options.userToken || ''
-    });
-    return res.path || frpcPath;
+    try {
+      const res = await this.installOrUpdateFrpc(appDest, pkgVar, {
+        force,
+        trigger: options.trigger || 'manual',
+        userToken: options.userToken || ''
+      });
+      return res.path || frpcPath;
+    } catch (err) {
+      if (!force && pkgVar) {
+        const localRestore = await this.restoreLocalFrpcFallback(appDest, pkgVar);
+        if (localRestore.restored || localRestore.alreadyPresent) {
+          return frpcPath;
+        }
+      }
+      throw err;
+    }
   }
 
   async checkForUpdates(appDest, pkgVar) {
@@ -910,7 +1058,8 @@ class FrpcManager {
       force: false,
       trigger: 'auto',
       userToken,
-      apiTimeoutMs: 10000
+      apiTimeoutMs: 10000,
+      downloadTimeoutMs: 25000
     });
   }
 

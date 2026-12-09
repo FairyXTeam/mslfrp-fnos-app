@@ -1,2 +1,15 @@
 #!/bin/bash
+
+### Lifecycle script: upgrade_init
+# Backup existing frpc binaries into persistent TRIM_PKGVAR/bin before TRIM_APPDEST is replaced
+mkdir -p "${TRIM_PKGVAR}/bin" "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/logs" "${TRIM_PKGVAR}/run"
+
+if [ -f "${TRIM_APPDEST}/bin/frpc" ]; then
+    cp -f "${TRIM_APPDEST}/bin/frpc" "${TRIM_PKGVAR}/bin/frpc.tmp" && mv -f "${TRIM_PKGVAR}/bin/frpc.tmp" "${TRIM_PKGVAR}/bin/frpc" || true
+fi
+
+if [ -f "${TRIM_APPDEST}/bin/frpc.bak" ]; then
+    cp -f "${TRIM_APPDEST}/bin/frpc.bak" "${TRIM_PKGVAR}/bin/frpc.bak.tmp" && mv -f "${TRIM_PKGVAR}/bin/frpc.bak.tmp" "${TRIM_PKGVAR}/bin/frpc.bak" || true
+fi
+
 exit 0

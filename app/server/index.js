@@ -488,6 +488,14 @@ function runStartupLifecycle() {
 
   setTimeout(async () => {
     try {
+      // Restore persisted core (after app upgrade or reinstall with kept data) before checking updates
+      try {
+        await frpcManager.restoreLocalFrpcFallback(APP_DEST, PKG_VAR);
+        frpcManager.syncLegacyFrpcVersion(APP_DEST, PKG_VAR);
+      } catch (e) {
+        console.warn('[mslfrp-backend] Pre-autostart local core restore warning:', e.message);
+      }
+
       const userToken = cloudProxy.getToken(PKG_VAR) || '';
       const cfg = getAppConfig();
       let autoUpdateResult = null;
@@ -501,6 +509,9 @@ function runStartupLifecycle() {
             `开机自动更新 frpc 失败，保留现有核心继续执行隧道自启动: ${err.message}`,
             'WARN'
           );
+          try {
+            await frpcManager.restoreLocalFrpcFallback(APP_DEST, PKG_VAR);
+          } catch {}
         }
       }
 

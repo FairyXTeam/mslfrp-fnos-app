@@ -2,7 +2,16 @@
 set -e
 
 ### Lifecycle script: install_callback
-mkdir -p "${TRIM_PKGVAR}/logs" "${TRIM_PKGVAR}/run" "${TRIM_PKGVAR}/data" "${TRIM_APPDEST}/bin"
+mkdir -p "${TRIM_PKGVAR}/logs" "${TRIM_PKGVAR}/run" "${TRIM_PKGVAR}/data" "${TRIM_PKGVAR}/bin" "${TRIM_APPDEST}/bin"
+
+# If reinstalling with preserved TRIM_PKGVAR data, restore persisted frpc binary immediately
+if [ ! -f "${TRIM_APPDEST}/bin/frpc" ] && [ -f "${TRIM_PKGVAR}/bin/frpc" ]; then
+    cp -f "${TRIM_PKGVAR}/bin/frpc" "${TRIM_APPDEST}/bin/frpc" && chmod 755 "${TRIM_APPDEST}/bin/frpc" || true
+fi
+
+if [ ! -f "${TRIM_APPDEST}/bin/frpc.bak" ] && [ -f "${TRIM_PKGVAR}/bin/frpc.bak" ]; then
+    cp -f "${TRIM_PKGVAR}/bin/frpc.bak" "${TRIM_APPDEST}/bin/frpc.bak" && chmod 755 "${TRIM_APPDEST}/bin/frpc.bak" || true
+fi
 
 if [ -n "$TRIM_USERNAME" ]; then
     chown -R "$TRIM_USERNAME":"$TRIM_GROUPNAME" "${TRIM_PKGVAR}" 2>/dev/null || true
